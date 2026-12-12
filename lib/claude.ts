@@ -19,8 +19,10 @@ function lastJson(text: string): any {
   try { return JSON.parse(text.slice(i, j + 1)); } catch { return null; }
 }
 
+const SCREENING = `\n\nSCREENING (do this first): if IMAGE B does not clearly show exactly one dog, or IMAGE A is not a room or garden, or IMAGE A shows a person, a child, a face in a framed photo that is clearly a real family photo, a readable address, a document or anything sexual, do NOT write a prompt. Instead return only JSON on the last line: {"reject": "one short, friendly sentence telling the customer what to change"}.`;
+
 /** Looks at the two photos and writes a room-specific generation prompt (Adrian's idea, 12 Dec). */
-export async function writePrompt(scene: Scene, roomJpeg: Buffer, petJpeg: Buffer, dogName: string) {
+export async function writePrompt(scene: Pick<Scene, "title" | "furniture" | "action">, roomJpeg: Buffer, petJpeg: Buffer, dogName: string, screen = false) {
   const system = `You write prompts for an image-editing model that places a customer's dog into a photo of the customer's own room, as a humorous "dog acting like a person" portrait. You see the two photos; the image model will see them too. Your job is to make the prompt specific to THESE photos so the model gets the room right and the dog's body right.
 
 Known failure modes of the image model, in order of frequency: (1) it invents a second bath/bed/duvet/sofa/table instead of using the existing one; (2) legs and paws: extra limbs, mangled legs, paws passing through trays, shelves and bath rims; (3) it drifts to a generic dog of the breed instead of this dog; (4) it adds text, logos or a border.
@@ -31,7 +33,7 @@ Write the prompt as follows:
 - Then a DOG paragraph: describe this specific dog from IMAGE B in detail (breed mix, colours, markings on face/chest/legs, ear set, eye colour, coat length, collar) so it can't drift.
 - Then the SCENE paragraph (given below), adapted so it fits this room. Keep every detail that hides the legs and paws. If something in the room makes a detail impossible, change the detail, never the leg rule.
 - Finish with the fixed closing line: "Realistic photograph of this exact room with this exact dog. No text, no logos, no border, only one of each piece of furniture."
-Keep it under 260 words. Return only JSON on the last line: {"prompt": "..."}`;
+Keep it under 260 words. Return only JSON on the last line: {"prompt": "..."}${screen ? SCREENING : ""}`;
   const user = `Fixed rules:\n${BASE_RULES}\n\nScene: ${scene.title}. The dog's name is ${dogName}. Uses ${scene.furniture}.\nScene paragraph: ${scene.action}`;
   const r = await client.beta.messages.create({
     model: MODEL, max_tokens: 4000,
@@ -47,8 +49,9 @@ Keep it under 260 words. Return only JSON on the last line: {"prompt": "..."}`;
   if (r.stop_reason === "refusal") throw new Error("Prompt writer declined this request");
   const text = r.content.filter((b) => b.type === "text").map((b) => (b as any).text).join("");
   const j = lastJson(text);
+  if (j?.reject) return { reject: String(j.reject), prompt: "", usage: r.usage };
   if (!j?.prompt) throw new Error("Prompt writer returned no prompt");
-  return { prompt: String(j.prompt), usage: r.usage };
+  return { prompt: String(j.prompt), reject: undefined as string | undefined, usage: r.usage };
 }
 
 export interface Review { verdict: "PASS" | "FAIL" | "ERROR"; issues: string[]; notes?: string; usage?: unknown }
