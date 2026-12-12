@@ -1,0 +1,95 @@
+import Anthropic from "@anthropic-ai/sdk";
+import sharp from "sharp";
+import { BASE_RULES, type Scene } from "./scenes";
+
+const MODEL = "claude-opus-5-5";
+const client = new Anthropic();
+
+type ImgBlock = { type: "image"; source: { type: "base64"; media_type: "image/jpeg"; data: string } };
+const img = (b: Buffer): ImgBlock => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: b.toString("base64") } });
+
+async function shrink(b: Buffer, max: number) {
+  return sharp(b).rotate().resize({ width: max, height: max, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
+}
+
+function lastJson(text: string): any {
+  const i = text.lastIndexOf("{\"");
+  if (i < 0) return null;
+  const j = text.lastIndexOf("}");
+  try { return JSON.parse(text.slice(i, j + 1)); } catch { return null; }
+}
+
+/** Looks at the two photos and writes a room-specific generation prompt (Adrian's idea, 12 Dec). */
+export async function writePrompt(scene: Scene, roomJpeg: Buffer, petJpeg: Buffer, dogName: string) {
+  const system = `You write prompts for an image-editing model that places a customer's dog into a photo of the customer's own room, as a humorous "dog acting like a person" portrait. You see the two photos; the image model will see them too. Your job is to make the prompt specific to THESE photos so the model gets the room right and the dog's body right.
+
+Known failure modes of the image model, in order of frequency: (1) it invents a second bath/bed/duvet/sofa/table instead of using the existing one; (2) legs and paws: extra limbs, mangled legs, paws passing through trays, shelves and bath rims; (3) it drifts to a generic dog of the breed instead of this dog; (4) it adds text, logos or a border.
+
+Write the prompt as follows:
+- Start with the fixed rules verbatim (given below).
+- Then a ROOM paragraph: describe where the key furniture is in IMAGE A (left/right, near/far, what sits on or next to it) and name the exact objects that must stay untouched. Say which existing object the dog uses and exactly where the dog goes relative to it.
+- Then a DOG paragraph: describe this specific dog from IMAGE B in detail (breed mix, colours, markings on face/chest/legs, ear set, eye colour, coat length, collar) so it can't drift.
+- Then the SCENE paragraph (given below), adapted so it fits this room. Keep every detail that hides the legs and paws. If something in the room makes a detail impossible, change the detail, never the leg rule.
+- Finish with the fixed closing line: "Realistic photograph of this exact room with this exact dog. No text, no logos, no border, only one of each piece of furniture."
+Keep it under 260 words. Return only JSON on the last line: {"prompt": "..."}`;
+  const user = `Fixed rules:\n${BASE_RULES}\n\nScene: ${scene.title}. The dog's name is ${dogName}. Uses ${scene.furniture}.\nScene paragraph: ${scene.action}`;
+  const r = await client.beta.messages.create({
+    model: MODEL, max_tokens: 4000,
+    betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    output_config: { effort: "medium" },
+    system,
+    messages: [{ role: "user", content: [
+      { type: "text", text: "IMAGE A (the room):" }, img(await shrink(roomJpeg, 1200)),
+      { type: "text", text: "IMAGE B (the dog):" }, img(await shrink(petJpeg, 1200)),
+      { type: "text", text: user },
+    ] }],
+  });
+  if (r.stop_reason === "refusal") throw new Error("Prompt writer declined this request");
+  const text = r.content.filter((b) => b.type === "text").map((b) => (b as any).text).join("");
+  const j = lastJson(text);
+  if (!j?.prompt) throw new Error("Prompt writer returned no prompt");
+  return { prompt: String(j.prompt), usage: r.usage };
+}
+
+export interface Review { verdict: "PASS" | "FAIL" | "ERROR"; issues: string[]; notes?: string; usage?: unknown }
+
+const REVIEW_SYSTEM = `You are the quality-control inspector for a print-on-demand shop that sells humorous AI-generated portraits of a customer's dog in the customer's own room. A defective print means a refund, so be strict: when in doubt, FAIL.
+Known failure modes of the image generator (check every one):
+1. LIMBS: extra or missing legs/paws, a leg that comes from nowhere, legs too long/short, paws attached at impossible places. Count every visible leg and paw and say where each one joins the body.
+2. BODY PROPORTIONS: body too long, too big or small for the furniture, head and body not connecting naturally, two bodies.
+3. OCCLUSION/PHYSICS: paws, legs or the torso passing through objects (trays, shelves, bath edges, tables), objects merging into fur, things floating, translucent leftover objects.
+4. DUPLICATED FURNITURE: compare with the ORIGINAL ROOM photo. A second bath, bed, duvet, sofa or table that isn't in the original is a fail. A duvet draped over another duvet of the same pattern is a fail.
+5. TEXT AND BRANDS: any readable text, letters, brand logos or trademarks on added objects is a fail. Text that is part of the original room is fine.
+6. BORDERS: a frame or border baked into the image.
+7. OTHER: extra animals, people, melted or garbled objects.
+SPECIAL FOCUS: contact points. For EVERY visible paw and leg, describe exactly what it touches, and whether it is in front of or behind each nearby object. A leg that starts inside an object, or an object edge that runs through a leg, is a FAIL. Report each contact point before the verdict.`;
+
+/** Opus review with the original room, the full image and four close-up crops (run 10 recipe). */
+export async function reviewImage(roomJpeg: Buffer, outJpeg: Buffer): Promise<Review> {
+  const meta = await sharp(outJpeg).metadata();
+  const W = meta.width ?? 1792, H = meta.height ?? 2400;
+  const cw = Math.floor(W * 0.625), ch = Math.floor(H * 0.625);
+  const crops: Buffer[] = [];
+  for (const top of [0, H - ch]) for (const left of [0, W - cw]) {
+    crops.push(await sharp(outJpeg).extract({ left, top, width: cw, height: ch }).resize({ width: 1100, height: 1100, fit: "inside" }).jpeg({ quality: 88 }).toBuffer());
+  }
+  const content: any[] = [
+    { type: "text", text: "ORIGINAL ROOM photo (customer upload):" }, img(await shrink(roomJpeg, 1024)),
+    { type: "text", text: "GENERATED IMAGE (full):" }, img(await shrink(outJpeg, 1568)),
+    { type: "text", text: "Close-up crops of the generated image (top-left, top-right, bottom-left, bottom-right):" },
+    ...crops.map(img),
+    { type: "text", text: 'Inspect the generated image against every failure mode. Then finish with one JSON object on the last line: {"verdict":"PASS" or "FAIL","issues":["short description", ...]}' },
+  ];
+  const r = await client.beta.messages.create({
+    model: MODEL, max_tokens: 16000,
+    betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    output_config: { effort: "high" },
+    system: REVIEW_SYSTEM,
+    messages: [{ role: "user", content }],
+  });
+  if (r.stop_reason === "refusal") return { verdict: "ERROR", issues: ["reviewer declined"], usage: r.usage };
+  const text = r.content.filter((b) => b.type === "text").map((b) => (b as any).text).join("");
+  const j = lastJson(text);
+  if (!j?.verdict) return { verdict: "ERROR", issues: ["unparseable review"], notes: text.slice(-500), usage: r.usage };
+  return { verdict: j.verdict === "PASS" ? "PASS" : "FAIL", issues: Array.isArray(j.issues) ? j.issues.map(String) : [], notes: text, usage: r.usage };
+}
