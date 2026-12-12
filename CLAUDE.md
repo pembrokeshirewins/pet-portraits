@@ -135,6 +135,7 @@ pet-portraits/
 
 ## 11. Decisions log
 
+- 2026-12-12 (evening): Adrian pivoted to a native iOS app first ("Caught Paw Handed – Plan B", digital-first IAP), built in one weekend as the first of a series of one-app-per-weekend builds; success bar about £300/month. Plan, kill criteria and open decisions: docs/ios-plan-b.md. Backend kit: supabase/ + app/api/app/; iOS skeleton: ios/.
 - 2026-12-12: Image prompts EDIT the customer's room photo (room first, 'use the existing furniture, only one of each'), which fixes duplicated baths and beds. The upload step asks for a close, good-quality photo of the spot so the result is a tight crop.
 - 2026-12-12: Text on props is allowed only if it's legible (QC must reject garbled text). No trademarks or brand logos ever.
 - 2026-12-12: Range is deadpan humour (dog acting like a person, outrageous costumes and props) in the customer's own home.
