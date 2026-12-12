@@ -40,7 +40,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     if (!job.unlocked) throw new HttpError(402, "PAYWALL");
     if (job.redos_left < 1) throw new HttpError(409, "You've used the free redo on this one.");
     if (job.status !== "ready") throw new HttpError(409, "Still working on it.");
-    // A redo re-writes the prompt from scratch (likeness complaints usually need a new pet description).
+    // A redo re-renders from the same photos and prompt (GPT Image varies a lot between takes).
     await db.from("jobs").update({ redos_left: job.redos_left - 1, prompt: null, status: "queued" }).eq("id", id);
     after(() => runJob(id));
     return ok({ jobId: id });

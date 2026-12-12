@@ -18,7 +18,7 @@ Written in a Linux container, so **none of the Swift has been compiled yet**. Ex
 8. Assets: an app icon, plus 6 images named `example_<slug>` (pick the best run 6/8 images).
 
 ## Backend env vars (Vercel)
-`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `APPLE_BUNDLE_ID`, `APPLE_APP_ID` (the numeric id from App Store Connect), `APPLE_ROOT_CAS_B64` (base64 of AppleRootCA-G3.cer from apple.com/certificateauthority), `MAX_FREE_PREVIEWS_PER_DAY` (spend guard, default 50), `CRON_SECRET`.
+`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `FAL_KEY` (GPT Image 2.5 via fal), `ANTHROPIC_API_KEY` (Sonnet screening + Opus QC), `APPLE_BUNDLE_ID`, `APPLE_APP_ID` (the numeric id from App Store Connect), `APPLE_ROOT_CAS_B64` (base64 of AppleRootCA-G3.cer from apple.com/certificateauthority), `MAX_FREE_PREVIEWS_PER_DAY` (spend guard, default 50), `CRON_SECRET`.
 
 ## Supabase
 Run `supabase/migrations/0001_app_kit.sql`, then `0002_seed_caught_paw_handed.sql`, in the SQL editor. Turn on **Anonymous sign-ins** (Authentication > Providers).

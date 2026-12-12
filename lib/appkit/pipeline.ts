@@ -1,10 +1,12 @@
-// Generation pipeline for one job. Same recipe the family tester proved (run 11):
-// Opus writes a photo-specific prompt (and screens the photos) -> Nano Banana 2 renders at 2K
-// -> Opus QC with crops -> one automatic re-render on FAIL -> store master + watermarked preview.
+// Generation pipeline for one job (switched 12 Dec 2026 after run 13):
+// Sonnet screens the photos -> Adrian's Baroque master prompt + preset -> GPT Image 2.5 paints 1024x1536
+// -> Opus QC with crops (painted mode: plaque must be spelled right) -> one re-render on FAIL
+// -> store master + watermarked preview.
 import sharp from "sharp";
 import { admin, COST } from "./server";
-import { writePrompt, reviewImage } from "@/lib/claude";
-import { generateImage } from "@/lib/gemini";
+import { screenPhotos, reviewImage } from "@/lib/claude";
+import { generatePainting } from "./fal";
+import { buildPrompt } from "./baroque";
 
 const BUCKET = "private";
 const MAX_ATTEMPTS_PER_VARIANT = 2;
@@ -55,21 +57,21 @@ export async function runJob(jobId: string, brandLabel = "CAUGHT PAW HANDED") {
   try {
     const [pet, room] = await Promise.all([download(job.pet.path), download(job.room.path)]);
 
-    // 1. Screen + prompt (reuse the prompt on redo, so the scene stays the same).
+    // 1. Screen the uploads (once per job), then build the prompt from the master template.
     let prompt: string = job.prompt ?? "";
     if (!prompt) {
       await setJob(jobId, { status: "prompting" });
-      const scene = { title: job.preset.title, furniture: job.preset.furniture, action: job.preset.scene };
-      const r = await writePrompt(scene, room, pet, job.pet_name || "the dog", true);
-      cost += COST.prompt;
-      if (r.reject) {
-        await setJob(jobId, { status: "rejected", reject_reason: r.reject, cost_pence: cost });
+      const sc = await screenPhotos(room, pet);
+      cost += COST.screen;
+      if (!sc.ok) {
+        await setJob(jobId, { status: "rejected", reject_reason: sc.reason ?? "We couldn't use those photos. Try a clear photo of one dog and a photo of the room.", cost_pence: cost });
         await refund(job);
         return;
       }
-      prompt = r.prompt;
+      prompt = buildPrompt(job.preset, job.pet_name);
       await setJob(jobId, { prompt, cost_pence: cost });
     }
+    const plaque = [job.pet_name?.trim(), job.preset.caption ?? job.preset.title].filter(Boolean) as string[];
 
     // 2. Render + review. Free preview = 1 variant; paid = 2 to choose from.
     await setJob(jobId, { status: "rendering" });
@@ -80,11 +82,11 @@ export async function runJob(jobId: string, brandLabel = "CAUGHT PAW HANDED") {
     const one = async (v: number) => {
       for (let a = 1; a <= MAX_ATTEMPTS_PER_VARIANT; a++) {
         attempts++;
-        const png = await generateImage(prompt, room, pet);
-        cost += COST.render2k;
+        const png = await generatePainting(prompt, pet, room);
+        cost += COST.render;
         const jpg = await sharp(png).jpeg({ quality: 92 }).toBuffer();
         await setJob(jobId, { status: "reviewing" });
-        const review = await reviewImage(room, jpg);
+        const review = await reviewImage(room, jpg, { painted: true, plaque });
         cost += COST.review;
         if (review.verdict === "PASS" || a === MAX_ATTEMPTS_PER_VARIANT) {
           if (review.verdict !== "PASS") return null; // never show a failed image

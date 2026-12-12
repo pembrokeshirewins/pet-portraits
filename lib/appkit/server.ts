@@ -43,4 +43,4 @@ export function err(e: unknown) {
 }
 
 // Rough model costs in pence, for the per-job ledger (measured 12 Dec 2026; re-check monthly).
-export const COST = { prompt: 4, render2k: 8, review: 8.5 };
+export const COST = { screen: 1, render: 6, review: 8.5 }; // render = GPT Image 2.5 Flare high 1024x1536 (est.)

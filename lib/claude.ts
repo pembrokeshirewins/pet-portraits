@@ -68,7 +68,20 @@ Known failure modes of the image generator (check every one):
 SPECIAL FOCUS: contact points. For EVERY visible paw and leg, describe exactly what it touches, and whether it is in front of or behind each nearby object. A leg that starts inside an object, or an object edge that runs through a leg, is a FAIL. Report each contact point before the verdict.`;
 
 /** Opus review with the original room, the full image and four close-up crops (run 10 recipe). */
-export async function reviewImage(roomJpeg: Buffer, outJpeg: Buffer): Promise<Review> {
+export interface ReviewOptions {
+  /** Painted mode (GPT Image 2.5): the room is repainted, so added decor is fine; only duplicated main furniture fails. */
+  painted?: boolean;
+  /** Exact plaque lines allowed in the image; anything else readable fails, and so does a misspelling. */
+  plaque?: string[];
+}
+
+const PAINTED_RULES = (plaque: string[]) => `
+THIS IMAGE IS AN OIL PAINTING, NOT A PHOTO EDIT. Adjust the checklist:
+- Item 4: the room is deliberately repainted with extra drapes, rugs, candles and props. That is fine. Only FAIL for a second copy of a MAIN piece of furniture (bath, bed, sofa, dining table) or a room that is no longer recognisable as the original.
+- Item 5: an engraved plaque near the bottom is REQUIRED and must read exactly: ${plaque.map((l) => `"${l}"`).join(" / ")}. FAIL if it is missing, misspelled, has extra or stray characters, or if any OTHER readable text, signature or logo appears anywhere.
+- Item 6: a painted ornamental plaque border is fine; a picture frame around the whole image is a FAIL.`;
+
+export async function reviewImage(roomJpeg: Buffer, outJpeg: Buffer, opts: ReviewOptions = {}): Promise<Review> {
   const meta = await sharp(outJpeg).metadata();
   const W = meta.width ?? 1792, H = meta.height ?? 2400;
   const cw = Math.floor(W * 0.625), ch = Math.floor(H * 0.625);
@@ -87,7 +100,7 @@ export async function reviewImage(roomJpeg: Buffer, outJpeg: Buffer): Promise<Re
     model: MODEL, max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
     output_config: { effort: "high" },
-    system: REVIEW_SYSTEM,
+    system: REVIEW_SYSTEM + (opts.painted ? PAINTED_RULES(opts.plaque ?? []) : ""),
     messages: [{ role: "user", content }],
   });
   if (r.stop_reason === "refusal") return { verdict: "ERROR", issues: ["reviewer declined"], usage: r.usage };
@@ -95,4 +108,20 @@ export async function reviewImage(roomJpeg: Buffer, outJpeg: Buffer): Promise<Re
   const j = lastJson(text);
   if (!j?.verdict) return { verdict: "ERROR", issues: ["unparseable review"], notes: text.slice(-500), usage: r.usage };
   return { verdict: j.verdict === "PASS" ? "PASS" : "FAIL", issues: Array.isArray(j.issues) ? j.issues.map(String) : [], notes: text, usage: r.usage };
+}
+
+/** Cheap pre-check of the two uploads (Sonnet, ~1p): one dog, a real room, no people or private documents. */
+export async function screenPhotos(roomJpeg: Buffer, petJpeg: Buffer): Promise<{ ok: boolean; reason?: string }> {
+  const r = await client.messages.create({
+    model: "claude-sonnet-5-5", max_tokens: 400,
+    system: `You screen uploads for a pet-portrait app. IMAGE B must clearly show exactly one dog. IMAGE A must be a room, garden or doorway in a home. REJECT if IMAGE A shows a person, a child, a readable address, a document, or anything sexual, or if IMAGE B shows no dog or more than one dog. Reply with only JSON: {"ok": true} or {"ok": false, "reason": "one short friendly sentence telling the customer what to change"}.`,
+    messages: [{ role: "user", content: [
+      { type: "text", text: "IMAGE A (room):" }, img(await shrink(roomJpeg, 800)),
+      { type: "text", text: "IMAGE B (pet):" }, img(await shrink(petJpeg, 800)),
+    ] }],
+  });
+  const text = r.content.filter((b) => b.type === "text").map((b) => (b as any).text).join("");
+  const j = lastJson(text) ?? (() => { try { return JSON.parse(text.trim()); } catch { return null; } })();
+  if (!j) return { ok: true }; // never block a customer on a parsing hiccup; QC still runs after generation
+  return { ok: !!j.ok, reason: j.reason ? String(j.reason) : undefined };
 }
