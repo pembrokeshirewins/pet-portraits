@@ -2,6 +2,14 @@
 
 Reply to the "Plan B" brief. Built on today's test results (runs 1–11), not on the brief's assumptions. Figures marked *est.* are estimates.
 
+## Update, 12 Dec 20:10: model and style changed
+
+- **Image model: GPT Image 2.5 (Flare, high) via fal**, replacing Nano Banana 2. Runs 12–14: Gemini gives a "filtered photo" that looks photoshopped. GPT paints a real oil painting with the dog as the hero, and Adrian would pay for it.
+- **Style: Baroque oil painting** from Adrian's "Paw & Place" master prompt (`prompts/baroque-master.txt`). The model paints a name + title plaque. QC checks the spelling. This reverses the no-text rule *for the plaque only* (Adrian to confirm on the captions card).
+- **Room is repainted, not edited.** Still recognisable. Opus QC now allows added decor but fails on a duplicated main piece of furniture.
+- **Cost per preview attempt is now about 16p** (6p render + 8.5p Opus QC + 1p Sonnet screen), down from about 25p. At 10% conversion that's £1.60 of free previews per payer instead of £2.50.
+- Parked as "collection 2": the multi-panel "Main Character" adventure poster. It must avoid GTA's trade dress (panel grid, font, pink script); never use "GTA" in marketing.
+
 ## 1. The blunt version
 
 1. **Building it is the easy part. Getting people to use it is the hard part.** The backend and app skeleton are already written (PR linked in the thread). Getting from code to first sale needs things a weekend can't speed up: Apple account checks, App Review and social accounts that need weeks to warm up.
